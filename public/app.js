@@ -158,7 +158,21 @@ function joinForm() {
 
 // New meeting
 
-function newPage() {
+async function newPage() {
+  if ((await api('/api/manager')).signedIn) return newMeetingForm()
+  root.innerHTML = html`<p class="eyebrow">AGM manager</p><h1>New meeting</h1>
+    <form class="join" data-do="signIn">
+      <label>Manager password <input name="password" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label>
+      <button class="main full">Continue</button></form>
+    <p class="small foot"><a href="/manage">Back</a></p>`.text
+  root.querySelector('input').focus()
+  actions.signIn = async (entry, form) => {
+    try { await api('/api/manager', 'POST', entry) } catch (error) { form.password.select(); throw error }
+    newMeetingForm()
+  }
+}
+
+function newMeetingForm() {
   root.innerHTML = html`
     <p class="eyebrow">AGM manager</p><h1>New meeting</h1>
     <div id="pdf"></div>

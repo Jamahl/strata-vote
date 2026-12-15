@@ -22,7 +22,17 @@ function check(condition, message, status = 400) {
 
 const SCHEMA = readFileSync(path.join(here, 'schema.sql'), 'utf8')
 
-export function createApp(dbFile, readPdf = readAgendaPdf) {
+// Codes and passwords this short are guessable, so limit wrong tries per address.
+function wrongTries(max, minutes, message) {
+  const tries = new Map()
+  const recent = (ip) => (tries.get(ip) ?? []).filter((time) => time > Date.now() - minutes * 60_000)
+  return {
+    check: (ip) => check(recent(ip).length < max, message, 429),
+    add: (ip) => tries.set(ip, [...recent(ip), Date.now()]),
+  }
+}
+
+export function createApp(dbFile, { managerPassword, readPdf = readAgendaPdf } = {}) {
   const db = new DatabaseSync(dbFile)
   db.exec(SCHEMA)
   const get = (sql, ...args) => db.prepare(sql).get(...args)
@@ -67,14 +77,12 @@ export function createApp(dbFile, readPdf = readAgendaPdf) {
     return code
   }
 
-  // Four digits are guessable, so limit wrong codes per address.
-  const wrongCodes = new Map()
+  const wrongCodes = wrongTries(10, 1, 'Too many wrong codes. Wait a minute and try again')
   function findMeetingByCode(ip, code) {
-    const recent = (wrongCodes.get(ip) ?? []).filter((time) => time > Date.now() - 60_000)
-    check(recent.length < 10, 'Too many wrong codes. Wait a minute and try again', 429)
+    wrongCodes.check(ip)
     const meeting = get("SELECT * FROM meeting WHERE code = ? AND status != 'ended'", String(code ?? '').trim())
     if (!meeting) {
-      wrongCodes.set(ip, [...recent, Date.now()])
+      wrongCodes.add(ip)
       throw new HttpError(404, 'No meeting with that code')
     }
     return meeting
@@ -228,9 +236,32 @@ export function createApp(dbFile, readPdf = readAgendaPdf) {
   // Hosts such as SiteGround cache replies that do not say otherwise, which would freeze live votes.
   app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next() })
 
-  // Each read costs money and needs no sign-in, so cap how many can run in an hour.
+  // Creating meetings and reading PDFs needs the manager password. Entering it sets a cookie for 12 hours.
+  const SIGNED_IN_MS = 12 * 3_600_000
+  const wrongPasswords = wrongTries(10, 15, 'Too many wrong passwords. Wait 15 minutes and try again')
+  const signedIn = new Map() // cookie value to when it expires
+  const isManager = (req) => signedIn.get(req.headers.cookie?.match(/(?:^|; )manager=([\w-]+)/)?.[1]) > Date.now()
+  const managerOnly = (req, res, next) => {
+    check(isManager(req), 'Your sign-in has ended. Open New meeting in another tab, enter the password, then try again here', 401)
+    next()
+  }
+  app.get('/api/manager', (req, res) => res.json({ signedIn: isManager(req) }))
+  app.post('/api/manager', (req, res) => {
+    check(managerPassword, 'No manager password is set on the server', 503)
+    wrongPasswords.check(req.ip)
+    if (req.body?.password !== managerPassword) {
+      wrongPasswords.add(req.ip)
+      throw new HttpError(403, 'Wrong password')
+    }
+    const value = newToken()
+    signedIn.set(value, Date.now() + SIGNED_IN_MS)
+    res.cookie('manager', value, { httpOnly: true, sameSite: 'strict', secure: req.secure, maxAge: SIGNED_IN_MS })
+    res.json({})
+  })
+
+  // Each read costs money, so cap how many can run in an hour.
   let pdfReads = []
-  app.post('/api/agenda-pdf', express.raw({ type: 'application/pdf', limit: '20mb' }), async (req, res) => {
+  app.post('/api/agenda-pdf', managerOnly, express.raw({ type: 'application/pdf', limit: '20mb' }), async (req, res) => {
     check(Buffer.isBuffer(req.body) && req.body.subarray(0, 1024).includes('%PDF-'), 'That file is not a PDF')
     pdfReads = pdfReads.filter((time) => time > Date.now() - 3_600_000)
     check(pdfReads.length < 30, 'Too many PDFs read in the last hour. Try again later', 429)
@@ -243,7 +274,7 @@ export function createApp(dbFile, readPdf = readAgendaPdf) {
     }
   })
 
-  app.post('/api/meetings', (req, res) => {
+  app.post('/api/meetings', managerOnly, (req, res) => {
     const { name, basis, lots, items } = req.body ?? {}
     check(typeof name === 'string' && name.trim(), 'Meeting name is required')
     check(['lot', 'entitlement'].includes(basis), 'Choose how votes are counted')

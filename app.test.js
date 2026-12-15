@@ -6,13 +6,21 @@ import { createApp } from './app.js'
 const lotsFor = (item) => item.result.choices.map((choice) => choice.lots)
 const outcome = (item) => item.result.outcome.text
 
+async function signIn(server, password = '12345') {
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/manager`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }),
+  })
+  return { status: response.status, cookie: response.headers.get('set-cookie')?.split(';')[0] }
+}
+
 async function setup(t, basis = 'lot') {
-  const server = createApp(':memory:').listen(0)
+  const server = createApp(':memory:', { managerPassword: '12345' }).listen(0)
   await new Promise((resolve) => server.once('listening', resolve))
   t.after(() => { server.close(); server.closeAllConnections() })
+  const { cookie } = await signIn(server)
   const call = async (method, path, body) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
-      method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body),
+      method, headers: { 'content-type': 'application/json', cookie }, body: body && JSON.stringify(body),
     })
     return { status: response.status, body: await response.json() }
   }
@@ -297,15 +305,16 @@ test('custom answers count by entitlement when the meeting does', async (t) => {
 
 test('a PDF is read into agenda items without saving anything, and other files are refused', async (t) => {
   let reads = 0
-  const server = createApp(':memory:', async () => {
+  const server = createApp(':memory:', { managerPassword: '12345', readPdf: async () => {
     if (++reads > 1) throw new PdfError('Claude is busy')
     return { meetingName: 'AGM', items: [
       { title: 'Budget', details: '', answers: 'yes_no', options: ['For', 'Against'], page: 1 }, { title: 'Paint', details: '', answers: 'custom', options: ['White', 'Grey'], page: 2 }, { title: 'Close', details: '', answers: 'none', options: [], page: 2 }] }
-  }).listen(0)
+  } }).listen(0)
   await new Promise((resolve) => server.once('listening', resolve))
   t.after(() => { server.close(); server.closeAllConnections() })
+  const { cookie } = await signIn(server)
   const upload = async (body, type = 'application/pdf') => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/agenda-pdf`, { method: 'POST', headers: { 'content-type': type }, body })
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/agenda-pdf`, { method: 'POST', headers: { 'content-type': type, cookie }, body })
     return { status: response.status, body: await response.json() }
   }
   assert.equal((await upload('hello')).status, 400)
@@ -388,7 +397,7 @@ test('someone voting for several lots sees counts only after voting for all of t
 })
 
 test('API replies are never cached, including errors', async (t) => {
-  const server = createApp(':memory:').listen(0)
+  const server = createApp(':memory:', { managerPassword: '12345' }).listen(0)
   await new Promise((resolve) => server.once('listening', resolve))
   t.after(() => { server.close(); server.closeAllConnections() })
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/m/unknown`)
@@ -396,7 +405,7 @@ test('API replies are never cached, including errors', async (t) => {
 })
 
 test('the wrong-code limit applies to each visitor behind a web server, not to everyone', async (t) => {
-  const server = createApp(':memory:').listen(0)
+  const server = createApp(':memory:', { managerPassword: '12345' }).listen(0)
   await new Promise((resolve) => server.once('listening', resolve))
   t.after(() => { server.close(); server.closeAllConnections() })
   const join = async (visitor) => (await fetch(`http://127.0.0.1:${server.address().port}/api/join`, {
@@ -405,4 +414,33 @@ test('the wrong-code limit applies to each visitor behind a web server, not to e
   for (let i = 0; i < 10; i++) assert.equal(await join('203.0.113.1'), 404)
   assert.equal(await join('203.0.113.1'), 429)
   assert.equal(await join('203.0.113.2'), 404)
+})
+
+test('creating a meeting and reading a PDF need the manager password', async (t) => {
+  let reads = 0
+  const server = createApp(':memory:', { managerPassword: '12345', readPdf: async () => { reads++; return { items: [] } } }).listen(0)
+  await new Promise((resolve) => server.once('listening', resolve))
+  t.after(() => { server.close(); server.closeAllConnections() })
+  const post = async (path, type, body, cookie = '') => (await fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, {
+    method: 'POST', headers: { 'content-type': type, cookie }, body,
+  })).status
+  const meeting = JSON.stringify({ name: 'AGM', basis: 'lot', lots: [{ number: '1', name: 'Priya' }], items: [{ title: 'Budget' }] })
+  for (const cookie of ['', 'manager=12345']) {
+    assert.equal(await post('meetings', 'application/json', meeting, cookie), 401)
+    assert.equal(await post('agenda-pdf', 'application/pdf', '%PDF-1.4', cookie), 401)
+  }
+  assert.equal(reads, 0)
+  const { cookie } = await signIn(server)
+  assert.equal(await post('meetings', 'application/json', meeting, cookie), 201)
+  assert.equal(await post('agenda-pdf', 'application/pdf', '%PDF-1.4', cookie), 200)
+  for (let i = 0; i < 10; i++) assert.equal((await signIn(server, '00000')).status, 403)
+  assert.equal((await signIn(server)).status, 429)
+})
+
+test('without a manager password set, nobody can sign in', async (t) => {
+  const server = createApp(':memory:').listen(0)
+  await new Promise((resolve) => server.once('listening', resolve))
+  t.after(() => { server.close(); server.closeAllConnections() })
+  assert.equal((await signIn(server, '')).status, 503)
+  assert.equal((await signIn(server, undefined)).status, 503)
 })

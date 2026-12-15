@@ -13,7 +13,7 @@ Written 15 December 2026.
 1. Create the Supabase project and load the schema.
 2. Prove SiteGround can reach it (a small test, before the main work).
 3. Port `app.js` from SQLite to Postgres.
-4. Add a way to keep strangers out of the manager pages.
+4. Set the manager password.
 5. Deploy, then run the checks at the end.
 
 ## 1. Create the Supabase project
@@ -81,11 +81,13 @@ Each open page asks for updates every 1.5 seconds, and each attendee update runs
 - two people claiming the same lot at the same moment: one succeeds
 - a vote sent at the same moment voting closes: either counted or refused, never saved after the close
 
-## 4. Lock down the manager pages
+## 4. Set the manager password
 
-Today anyone who finds the site can create meetings and upload PDFs, which spends money on the Anthropic key. That was fine on a private network and is not on the public internet. The only limit is 30 PDF reads an hour.
+Creating a meeting and reading a PDF need a shared password, checked on the server. Set it as `MANAGER_PASSWORD`. Get the value from the owner; it is not in this repository. Without it, nobody can create a meeting.
 
-At least `/new`, `POST /api/meetings` and `POST /api/agenda-pdf` need a login or shared password. Check the approach with the owner. Attendee and proxy links must keep working without one.
+- Ten wrong tries from one address block that address for 15 minutes. That slows guessing but does not stop someone using many addresses, so a longer password is safer on the public internet. Any text works.
+- Entering it lasts 12 hours. Sign-ins are kept in memory, so a deploy asks managers for it again. Meetings already created are not affected.
+- It does not protect existing meetings. Anyone with a manager link can run that meeting.
 
 ## 5. Deploy to SiteGround
 
@@ -99,7 +101,7 @@ Every plan supports Node.js. Create the project in **Client Area > Websites > No
 | Package manager | npm |
 | Build command | None. There is no build step. |
 | Start | `npm start`, which runs `server.js` |
-| Environment variables | `DATABASE_URL`, `ANTHROPIC_API_KEY` |
+| Environment variables | `DATABASE_URL`, `MANAGER_PASSWORD`, `ANTHROPIC_API_KEY` |
 
 - Do not set `PORT`. SiteGround handles it.
 - **Use a new Anthropic key.** The development one was shared in a chat and should be revoked.
@@ -114,6 +116,7 @@ Already handled in the code:
 
 ### Check before a real meeting
 
+- [ ] Open `/new` in a private window, and confirm it asks for the password.
 - [ ] Create a meeting, redeploy, and confirm it is still there.
 - [ ] Vote on two phones using mobile data, and confirm counts change within a few seconds.
 - [ ] Upload a real PDF notice. Reading takes 30 to 40 seconds, so confirm the proxy does not time out.

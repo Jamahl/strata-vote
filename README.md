@@ -17,12 +17,15 @@ Needs Node.js 22.13 or later.
 
 ```bash
 npm install
+cp .env.example .env
 npm start
 ```
 
+Set `MANAGER_PASSWORD` in `.env` before starting. Creating a meeting asks for it.
+
 Open http://localhost:4321. The terminal also prints the address for phones on the same wifi.
 
-To read agendas from PDFs, copy `.env.example` to `.env` and add an Anthropic API key. The PDF is sent to Anthropic's API to be read. Everything else works without a key.
+To read agendas from PDFs, add an Anthropic API key to `.env`. The PDF is sent to Anthropic's API to be read. Everything else works without a key.
 
 ```bash
 npm test
@@ -65,6 +68,6 @@ Do not deploy this version to SiteGround yet: each deploy there would erase the 
 
 This is a prototype, built to run on one computer on a trusted network.
 
-- There are no logins. Anyone with a manager or voter link can use it, and anyone with the code can join as a lot that has not joined yet.
+- One shared password protects creating meetings and reading PDFs. There are no personal logins: anyone with a manager or voter link can use it, and anyone with the code can join as a lot that has not joined yet.
 - It serves plain HTTP. Put it behind HTTPS before putting it on the internet.
 - `strata.db` holds names and votes. Back it up and keep it private. It is not in this repository.
