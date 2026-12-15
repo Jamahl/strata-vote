@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PdfError } from './agendaPdf.js'
-import { createApp } from './server.js'
+import { createApp } from './app.js'
 
 const lotsFor = (item) => item.result.choices.map((choice) => choice.lots)
 const outcome = (item) => item.result.outcome.text
@@ -385,4 +385,24 @@ test('someone voting for several lots sees counts only after voting for all of t
   assert.equal((await call('GET', tom)).body.items[0].counts, null)
   await vote(tom, 0, 'no')
   assert.deepEqual((await call('GET', tom)).body.items[0].counts, { yes: 1, no: 1, abstain: 0 })
+})
+
+test('API replies are never cached, including errors', async (t) => {
+  const server = createApp(':memory:').listen(0)
+  await new Promise((resolve) => server.once('listening', resolve))
+  t.after(() => { server.close(); server.closeAllConnections() })
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/m/unknown`)
+  assert.deepEqual([response.status, response.headers.get('cache-control')], [404, 'no-store'])
+})
+
+test('the wrong-code limit applies to each visitor behind a web server, not to everyone', async (t) => {
+  const server = createApp(':memory:').listen(0)
+  await new Promise((resolve) => server.once('listening', resolve))
+  t.after(() => { server.close(); server.closeAllConnections() })
+  const join = async (visitor) => (await fetch(`http://127.0.0.1:${server.address().port}/api/join`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': visitor }, body: '{"code":"0000"}',
+  })).status
+  for (let i = 0; i < 10; i++) assert.equal(await join('203.0.113.1'), 404)
+  assert.equal(await join('203.0.113.1'), 429)
+  assert.equal(await join('203.0.113.2'), 404)
 })

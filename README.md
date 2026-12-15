@@ -48,11 +48,18 @@ The schema only creates missing tables. If you change a column, existing databas
 
 | File | Purpose |
 | --- | --- |
-| `server.js` | API, meeting rules and vote counting |
+| `server.js` | Starts the app |
+| `app.js` | API, meeting rules and vote counting |
 | `agendaPdf.js` | Reads a PDF notice into agenda items |
-| `schema.sql` | Database schema |
+| `schema.sql` | Database schema in use today (SQLite) |
+| `supabase/migrations/` | The same schema for Postgres, not in use yet |
+| `HANDOVER.md` | Moving to Supabase and deploying to SiteGround |
 | `public/` | The web pages, plain JavaScript with no build step |
 | `*.test.js` | Tests |
+
+## Deploying
+
+Do not deploy this version to SiteGround yet: each deploy there would erase the SQLite database. [HANDOVER.md](HANDOVER.md) covers moving to Supabase first.
 
 ## Before using it for a real meeting
 
