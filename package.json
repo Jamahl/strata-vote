@@ -1,0 +1,20 @@
+{
+  "name": "strata-vote",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@fontsource-variable/source-sans-3": "^5.3.2",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "express": "^5.3.0",
+    "papaparse": "^5.7.2",
+    "pdf-lib": "^1.17.1"
+  }
+}
